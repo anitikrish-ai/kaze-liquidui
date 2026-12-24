@@ -1,4 +1,7 @@
+import { useRef } from "react";
 import {
+  GlassButton,
+  GlassGroup,
   GlassPopover,
   GlassPopoverClose,
   GlassPopoverPopup,
@@ -9,21 +12,30 @@ import {
   GlassSlider,
   GlassSwitch,
 } from "liquidui/react";
-import type { AppSettings, AudioMode } from "../types";
+import type { AppSettings, AudioMode, ProviderMode } from "../types";
 
 const ACCENTS = ["#ff5a36", "#0091ff", "#34c759", "#af52de", "#ff2d55", "#f59e0b"];
 
 interface SettingsPopoverProps {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
 }
 
-export function SettingsPopover({ settings, onChange }: SettingsPopoverProps) {
+export function SettingsPopover({
+  settings,
+  onChange,
+  onExportBackup,
+  onImportBackup,
+}: SettingsPopoverProps) {
+  const fileRef = useRef<HTMLInputElement>(null);
+
   return (
     <GlassPopover>
       <GlassPopoverTrigger aria-label="Liquid Glass settings">Glass</GlassPopoverTrigger>
-      <GlassPopoverPopup width={288}>
-        <GlassPopoverTitle>Liquid Glass</GlassPopoverTitle>
+      <GlassPopoverPopup width={300}>
+        <GlassPopoverTitle>Liquid Glass &amp; Options</GlassPopoverTitle>
 
         <div className="popover-row">
           <span>Dark Appearance</span>
@@ -40,6 +52,15 @@ export function SettingsPopover({ settings, onChange }: SettingsPopoverProps) {
             aria-label="Specular highlights"
             checked={settings.specular}
             onCheckedChange={(checked) => onChange({ specular: checked })}
+          />
+        </div>
+
+        <div className="popover-row">
+          <span>Hide Episode Titles</span>
+          <GlassSwitch
+            aria-label="Hide episode titles to avoid spoilers"
+            checked={settings.hideEpTitles}
+            onCheckedChange={(checked) => onChange({ hideEpTitles: checked })}
           />
         </div>
 
@@ -74,8 +95,8 @@ export function SettingsPopover({ settings, onChange }: SettingsPopoverProps) {
           </div>
         </div>
 
-        <div style={{ padding: "6px 0 12px" }}>
-          <div style={{ fontSize: 13.5, marginBottom: 8 }}>Default Audio</div>
+        <div style={{ padding: "6px 0" }}>
+          <div style={{ fontSize: 13.5, marginBottom: 6 }}>Default Audio</div>
           <GlassSegmented
             kind="radio"
             aria-label="Default stream audio"
@@ -86,6 +107,38 @@ export function SettingsPopover({ settings, onChange }: SettingsPopoverProps) {
             <GlassSegmentedItem value="dub">Dub</GlassSegmentedItem>
             <GlassSegmentedItem value="hindi">Hindi</GlassSegmentedItem>
           </GlassSegmented>
+        </div>
+
+        <div style={{ padding: "6px 0 10px" }}>
+          <div style={{ fontSize: 13.5, marginBottom: 6 }}>Default Provider</div>
+          <GlassSegmented
+            kind="radio"
+            aria-label="Default streaming provider"
+            value={settings.defaultProvider}
+            onValueChange={(v) => onChange({ defaultProvider: v as ProviderMode })}
+          >
+            <GlassSegmentedItem value="anime">VidNest</GlassSegmentedItem>
+            <GlassSegmentedItem value="animepahe">AnimePahe</GlassSegmentedItem>
+          </GlassSegmented>
+        </div>
+
+        <div style={{ padding: "6px 0 12px" }}>
+          <div style={{ fontSize: 13.5, marginBottom: 6 }}>Library Backup (JSON)</div>
+          <GlassGroup spacing={8} style={{ display: "flex", gap: 6 }}>
+            <GlassButton onClick={onExportBackup}>Export</GlassButton>
+            <GlassButton onClick={() => fileRef.current?.click()}>Import</GlassButton>
+          </GlassGroup>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onImportBackup(f);
+              e.target.value = "";
+            }}
+          />
         </div>
 
         <GlassPopoverClose>Done</GlassPopoverClose>

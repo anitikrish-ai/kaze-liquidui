@@ -9,6 +9,7 @@ import {
   GlassDialogPopup,
   GlassDialogTitle,
   GlassGroup,
+  GlassSearchField,
   GlassSegmented,
   GlassSegmentedItem,
   GlassSelect,
@@ -26,11 +27,19 @@ import {
 import {
   VIDNEST_SERVERS,
   buildVidNestUrl,
+  fetchAnimeDetails,
+  getAnimeImage,
   getAnimeTitle,
-  jikanFetch,
   resolveAnilistId,
 } from "../api";
-import type { AnimeItem, AudioMode, CharacterInfo, EpisodeInfo, ProviderMode } from "../types";
+import type {
+  AnimeItem,
+  AudioMode,
+  CharacterInfo,
+  EpisodeInfo,
+  ProviderMode,
+  WatchStatus,
+} from "../types";
 
 interface PlayerSheetProps {
   open: boolean;
@@ -40,10 +49,16 @@ interface PlayerSheetProps {
   initialAudio: AudioMode;
   initialProvider: ProviderMode;
   initialServer: string;
+  hideEpTitles: boolean;
   anilistMap: Record<string, number>;
+  watchedEpisodes: number[];
+  onToggleWatched: (malId: number, ep: number) => void;
+  onMarkAllWatched: (malId: number, total: number, mark: boolean) => void;
   onSaveAnilistId: (malId: number, anilistId: number) => void;
   isSaved: boolean;
+  watchStatus: WatchStatus;
   onToggleSave: (anime: AnimeItem) => void;
+  onChangeWatchStatus: (malId: number, status: WatchStatus) => void;
   onRecordHistory: (payload: {
     anime: AnimeItem;
     anilistId: number;
@@ -63,10 +78,16 @@ export function PlayerSheet({
   initialAudio,
   initialProvider,
   initialServer,
+  hideEpTitles,
   anilistMap,
+  watchedEpisodes,
+  onToggleWatched,
+  onMarkAllWatched,
   onSaveAnilistId,
   isSaved,
+  watchStatus,
   onToggleSave,
+  onChangeWatchStatus,
   onRecordHistory,
   onNotify,
 }: PlayerSheetProps) {
@@ -74,6 +95,7 @@ export function PlayerSheet({
   const [audio, setAudio] = useState<AudioMode>(initialAudio);
   const [provider, setProvider] = useState<ProviderMode>(initialProvider);
   const [server, setServer] = useState(initialServer);
+  const [epFilter, setEpFilter] = useState("");
   const [anilistId, setAnilistId] = useState<number | null>(null);
   const [resolvingId, setResolvingId] = useState(false);
 
@@ -92,6 +114,7 @@ export function PlayerSheet({
     setAudio(initialAudio);
     setProvider(initialProvider);
     setServer(initialServer);
+    setEpFilter("");
     setFullAnime(anime);
     setEpisodes([]);
     setCharacters([]);
@@ -113,23 +136,12 @@ export function PlayerSheet({
       });
     }
 
-    jikanFetch<{ data: AnimeItem }>(`/anime/${anime.mal_id}/full`)
-      .then((res) => {
-        if (!cancelled && res.data) setFullAnime(res.data);
-      })
-      .catch(() => undefined);
-
-    jikanFetch<{ data: EpisodeInfo[] }>(`/anime/${anime.mal_id}/episodes?page=1`)
-      .then((res) => {
-        if (!cancelled && res.data) setEpisodes(res.data);
-      })
-      .catch(() => undefined);
-
-    jikanFetch<{ data: CharacterInfo[] }>(`/anime/${anime.mal_id}/characters`)
-      .then((res) => {
-        if (!cancelled && res.data) setCharacters(res.data.slice(0, 12));
-      })
-      .catch(() => undefined);
+    fetchAnimeDetails(anime.mal_id).then((details) => {
+      if (cancelled) return;
+      if (details.full) setFullAnime(details.full);
+      if (details.episodes.length) setEpisodes(details.episodes);
+      if (details.characters.length) setCharacters(details.characters);
+    });
 
     return () => {
       cancelled = true;
@@ -140,6 +152,20 @@ export function PlayerSheet({
   const activeAnime = fullAnime ?? anime;
   const totalEps = Math.max(episodes.length, activeAnime?.episodes ?? 12, episode);
   const streamUrl = buildVidNestUrl({ anilistId, episode, audio, provider, server });
+  const poster = getAnimeImage(activeAnime);
+
+  // Keyboard shortcuts: [ / ] for prev/next episode
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "[" && episode > 1) setEpisode((p) => p - 1);
+      else if (e.key === "]" && episode < totalEps) setEpisode((p) => p + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, episode, totalEps]);
 
   useEffect(() => {
     if (open && activeAnime && anilistId) {
@@ -157,16 +183,36 @@ export function PlayerSheet({
     );
   };
 
+  const allEpNumbers = Array.from({ length: Math.min(totalEps, 300) }, (_, idx) => idx + 1);
+  const filteredEps = epFilter.trim()
+    ? allEpNumbers.filter((ep) => {
+        const q = epFilter.trim().toLowerCase();
+        const title = episodes.find((e) => e.mal_id === ep)?.title?.toLowerCase() || "";
+        return String(ep).includes(q) || (!hideEpTitles && title.includes(q));
+      })
+    : allEpNumbers;
+
+  const isCurrentWatched = watchedEpisodes.includes(episode);
+
   return (
     <>
       <GlassSheet open={open} onOpenChange={onOpenChange}>
-        <GlassSheetPopup detents={[0.92, 1]} width={980}>
-          <div style={{ padding: "12px 20px 28px", overflowY: "auto", maxHeight: "88dvh" }}>
+        <GlassSheetPopup detents={[0.92, 1]} width={1060}>
+          <div className="sheet-inner">
             <div className="section-head" style={{ marginBottom: 12 }}>
               <GlassSheetTitle>
                 {getAnimeTitle(activeAnime)} · EP {episode}
               </GlassSheetTitle>
-              <GlassGroup spacing={8} style={{ display: "flex", gap: 6 }}>
+              <GlassGroup spacing={8} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {activeAnime && (
+                  <GlassToggleButton
+                    aria-label="Mark episode watched"
+                    pressed={isCurrentWatched}
+                    onPressedChange={() => onToggleWatched(activeAnime.mal_id, episode)}
+                  >
+                    {isCurrentWatched ? "Watched" : "Mark Watched"}
+                  </GlassToggleButton>
+                )}
                 {activeAnime && (
                   <GlassToggleButton
                     aria-label="Save to watchlist"
@@ -189,21 +235,10 @@ export function PlayerSheet({
                   allow="autoplay; fullscreen; picture-in-picture"
                 />
               ) : (
-                <div
-                  style={{
-                    height: "100%",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 12,
-                    padding: 20,
-                    textAlign: "center",
-                  }}
-                >
+                <div className="player-placeholder">
                   <div>
                     {resolvingId
-                      ? "Resolving AniList ID for VidNest…"
+                      ? "Resolving AniList ID via AniList GraphQL / ani.zip…"
                       : "Could not auto-resolve AniList ID. Enter it manually to play."}
                   </div>
                   {!resolvingId && (
@@ -270,6 +305,7 @@ export function PlayerSheet({
                 <GlassButton
                   disabled={episode <= 1}
                   onClick={() => setEpisode((e) => Math.max(1, e - 1))}
+                  aria-label="Previous episode ([)"
                 >
                   Prev
                 </GlassButton>
@@ -277,6 +313,7 @@ export function PlayerSheet({
                   variant="prominent"
                   disabled={episode >= totalEps}
                   onClick={() => setEpisode((e) => Math.min(totalEps, e + 1))}
+                  aria-label="Next episode (])"
                 >
                   Next Ep
                 </GlassButton>
@@ -289,73 +326,149 @@ export function PlayerSheet({
                   {anilistId ? `AniList: ${anilistId}` : "Set ID"}
                 </GlassButton>
                 <GlassButton onClick={copyEmbed}>Copy Embed</GlassButton>
+                {streamUrl && (
+                  <GlassButton
+                    onClick={() => window.open(streamUrl, "_blank", "noopener,noreferrer")}
+                  >
+                    Open Player
+                  </GlassButton>
+                )}
               </div>
             </div>
 
-            <div className="section-head" style={{ marginBottom: 8 }}>
-              <h3 className="section-title" style={{ fontSize: 16 }}>
-                Episodes ({totalEps})
-              </h3>
-            </div>
-            <div className="episodes-grid">
-              {Array.from({ length: Math.min(totalEps, 200) }, (_, idx) => {
-                const ep = idx + 1;
-                const info = episodes.find((e) => e.mal_id === ep);
-                return (
-                  <button
-                    key={ep}
-                    type="button"
-                    className={`ep-item ${ep === episode ? "active" : ""}`}
-                    onClick={() => setEpisode(ep)}
-                    aria-label={`Play episode ${ep}`}
-                  >
-                    <div>EP {ep}</div>
-                    {info?.title && (
-                      <div
-                        style={{
-                          fontSize: 10.5,
-                          opacity: 0.78,
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
+            <div className="player-split">
+              <div style={{ minWidth: 0 }}>
+                <div className="section-head" style={{ marginBottom: 10 }}>
+                  <h3 className="section-title" style={{ fontSize: 16 }}>
+                    Episodes ({watchedEpisodes.length}/{totalEps} watched)
+                  </h3>
+                  <div className="player-group">
+                    <GlassSearchField
+                      label="Filter episodes"
+                      placeholder="Ep # or title…"
+                      value={epFilter}
+                      onValueChange={setEpFilter}
+                    />
+                    {activeAnime && (
+                      <GlassButton
+                        onClick={() =>
+                          onMarkAllWatched(
+                            activeAnime.mal_id,
+                            totalEps,
+                            watchedEpisodes.length < totalEps
+                          )
+                        }
                       >
-                        {info.title}
-                      </div>
+                        {watchedEpisodes.length < totalEps ? "Mark All" : "Reset"}
+                      </GlassButton>
                     )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <h3 className="section-title" style={{ fontSize: 16, marginBottom: 6 }}>
-              Synopsis
-            </h3>
-            <p style={{ fontSize: 13.5, lineHeight: 1.55, opacity: 0.85, marginTop: 0 }}>
-              {activeAnime?.synopsis || "No synopsis available."}
-            </p>
-
-            {characters.length > 0 && (
-              <>
-                <h3 className="section-title" style={{ fontSize: 16, marginBottom: 8 }}>
-                  Characters
-                </h3>
-                <div className="chars-strip">
-                  {characters.map((c, idx) => (
-                    <div key={`${c.character?.name ?? "char"}-${idx}`} className="char-item">
-                      {c.character?.images?.jpg?.image_url && (
-                        <img
-                          src={c.character.images.jpg.image_url}
-                          alt={c.character.name ?? "Character"}
-                          loading="lazy"
-                        />
-                      )}
-                      <div>{c.character?.name}</div>
-                    </div>
-                  ))}
+                  </div>
                 </div>
-              </>
-            )}
+
+                <div className="episodes-grid">
+                  {filteredEps.map((ep) => {
+                    const info = episodes.find((e) => e.mal_id === ep);
+                    const watched = watchedEpisodes.includes(ep);
+                    return (
+                      <button
+                        key={ep}
+                        type="button"
+                        className={`ep-item ${ep === episode ? "active" : ""}`}
+                        onClick={() => setEpisode(ep)}
+                        aria-label={`Play episode ${ep}`}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
+                          <span>EP {ep}</span>
+                          {watched && <span aria-label="Watched">✓</span>}
+                        </div>
+                        {!hideEpTitles && info?.title && <div className="ep-sub">{info.title}</div>}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <h3 className="section-title" style={{ fontSize: 16, marginBottom: 6 }}>
+                  Synopsis
+                </h3>
+                <p style={{ fontSize: 13.5, lineHeight: 1.58, opacity: 0.85, marginTop: 0 }}>
+                  {activeAnime?.synopsis || "No synopsis available."}
+                </p>
+
+                {characters.length > 0 && (
+                  <>
+                    <h3 className="section-title" style={{ fontSize: 16, marginBottom: 8 }}>
+                      Characters
+                    </h3>
+                    <div className="chars-strip">
+                      {characters.map((c, idx) => (
+                        <div key={`${c.character?.name ?? "char"}-${idx}`} className="char-item">
+                          {c.character?.images?.jpg?.image_url && (
+                            <img
+                              src={c.character.images.jpg.image_url}
+                              alt={c.character.name ?? "Character"}
+                              loading="lazy"
+                            />
+                          )}
+                          <div>{c.character?.name}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <aside className="detail-aside">
+                {poster && <img src={poster} alt={getAnimeTitle(activeAnime)} />}
+                {isSaved && activeAnime && (
+                  <GlassSelect
+                    value={watchStatus}
+                    onValueChange={(v) => onChangeWatchStatus(activeAnime.mal_id, v as WatchStatus)}
+                    placeholder="Status"
+                  >
+                    <GlassSelectTrigger aria-label="Watchlist status" />
+                    <GlassSelectPopup>
+                      <GlassSelectGroup>
+                        <GlassSelectLabel>List Status</GlassSelectLabel>
+                        <GlassSelectOption value="plan">Plan to Watch</GlassSelectOption>
+                        <GlassSelectOption value="watching">Watching</GlassSelectOption>
+                        <GlassSelectOption value="completed">Completed</GlassSelectOption>
+                      </GlassSelectGroup>
+                    </GlassSelectPopup>
+                  </GlassSelect>
+                )}
+                {activeAnime?.genres && activeAnime.genres.length > 0 && (
+                  <div className="hero-genres" style={{ marginBottom: 2 }}>
+                    {activeAnime.genres.slice(0, 5).map((g) => (
+                      <span key={g.name} className="genre-chip">
+                        {g.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="detail-stat-grid">
+                  <div className="detail-stat">
+                    <div className="detail-stat-label">Score</div>
+                    <div className="detail-stat-val">
+                      {activeAnime?.score ? `★ ${activeAnime.score.toFixed(2)}` : "—"}
+                    </div>
+                  </div>
+                  <div className="detail-stat">
+                    <div className="detail-stat-label">Type</div>
+                    <div className="detail-stat-val">{activeAnime?.type || "TV"}</div>
+                  </div>
+                  <div className="detail-stat">
+                    <div className="detail-stat-label">Episodes</div>
+                    <div className="detail-stat-val">{activeAnime?.episodes || "Ongoing"}</div>
+                  </div>
+                  <div className="detail-stat">
+                    <div className="detail-stat-label">Studio</div>
+                    <div className="detail-stat-val" style={{ fontSize: 11.5 }}>
+                      {activeAnime?.studios?.[0]?.name || "—"}
+                    </div>
+                  </div>
+                </div>
+              </aside>
+            </div>
           </div>
         </GlassSheetPopup>
       </GlassSheet>

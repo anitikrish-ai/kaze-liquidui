@@ -2,6 +2,8 @@ export type ViewId = "home" | "discover" | "schedule" | "watchlist";
 export type AudioMode = "sub" | "dub" | "hindi";
 export type ProviderMode = "anime" | "animepahe";
 export type GlassAppearance = "dark" | "light" | "auto";
+export type WatchStatus = "plan" | "watching" | "completed";
+export type FormatFilter = "all" | "TV" | "Movie" | "OVA";
 export type ScheduleDay =
   | "monday"
   | "tuesday"
@@ -63,6 +65,7 @@ export interface WatchlistEntry {
   year: number | string;
   synopsis: string;
   url: string;
+  watchStatus?: WatchStatus;
   addedAt: number;
 }
 
@@ -83,6 +86,7 @@ export interface AppSettings {
   accent: string;
   tintAmount: number;
   specular: boolean;
+  hideEpTitles: boolean;
   defaultAudio: AudioMode;
   defaultProvider: ProviderMode;
   defaultServer: string;
